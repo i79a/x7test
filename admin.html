@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex,nofollow">
+<title>Admin — F.Watch</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+<style>
+[hidden]{display:none!important}
+a{color:var(--soft)}
+.lg{max-width:360px;margin:12vh auto;padding:28px;border:1px solid var(--line);border-radius:18px;background:var(--panel)}
+.lg form,.dl{display:grid;gap:12px}.lg h2{margin-bottom:14px}
+.lg input,.pr input:not([type=checkbox]),.dl input{background:#0b0b11;color:#fff;border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:10px;width:100%}
+.ah{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:14px 3%;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+.ah nav{display:flex;gap:8px;flex-wrap:wrap}
+.ah button{background:none;border:1px solid var(--line);color:#ddd;padding:8px 16px;border-radius:20px;cursor:pointer}
+.ah nav .on{background:var(--p);border-color:var(--p);color:#fff}
+.n{background:#ff6b81;border-radius:10px;padding:0 7px;margin-inline-start:6px;font-size:12px;color:#fff}
+.oc{border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0;background:var(--panel)}.oc.new{border-color:var(--p)}
+.oh{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:8px}
+.oh select{background:#0b0b11;color:#fff;border:1px solid var(--line);border-radius:10px;padding:6px 10px}
+.og{display:grid;grid-template-columns:1fr 1fr;gap:14px;line-height:1.9;font-size:14px}
+.pr{display:grid;grid-template-columns:2fr 1fr 2fr auto auto auto;gap:8px;align-items:center;margin:8px 0}
+.pr button,.dl button{border:0;border-radius:10px;padding:9px 14px;background:var(--p2);color:#fff;cursor:pointer}
+.pr .del{background:#5b2a35}
+.pg{padding:20px 0}.pg h2{margin-bottom:10px}
+@media(max-width:760px){.og,.pr{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<div class="lg" id="login">
+  <h2>🔐 دخول المدير</h2>
+  <form id="lf">
+    <input id="em" type="email" placeholder="البريد الإلكتروني" autocomplete="username">
+    <input id="pw" type="password" placeholder="كلمة السر" autocomplete="current-password">
+    <div class="err" id="le"></div>
+    <button class="cta" type="submit">دخول</button>
+  </form>
+  <p style="color:var(--muted);font-size:12px;margin-top:12px" id="demoNote" hidden>وضع تجريبي (بدون Supabase): الطلبات تُحفظ في هذا المتصفح فقط. كلمة السر: admin</p>
+</div>
+
+<div id="app" hidden>
+  <div class="ah">
+    <b>🔐 Admin — F.Watch</b>
+    <nav id="tabs">
+      <button data-t="orders">Orders<span class="n" id="newN" hidden></span></button>
+      <button data-t="products">Products</button>
+      <button data-t="stock">Stock</button>
+      <button data-t="delivery">Delivery</button>
+    </nav>
+    <button id="out">خروج</button>
+  </div>
+  <main class="wrap pg" id="view"></main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="api.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const ST = { new: "جديد", confirmed: "مؤكد", shipped: "مشحون", delivered: "مُسلَّم", cancelled: "ملغى" };
+let T = sessionStorage.getItem("fw_t") || "", tab = "orders", seen = null, timer;
+if (!REMOTE) $("demoNote").hidden = false;
+
+function toast(t) { const el = $("toast"); el.textContent = t; el.style.display = "block"; setTimeout(() => el.style.display = "none", 2500); }
+function beep() { try { const c = new AudioContext(), o = c.createOscillator(); o.connect(c.destination); o.frequency.value = 880; o.start(); setTimeout(() => { o.stop(); c.close(); }, 350); } catch {} }
+function logout() { sessionStorage.removeItem("fw_t"); T = ""; clearInterval(timer); location.reload(); }
+
+$("lf").onsubmit = async e => {
+  e.preventDefault();
+  try { T = await ADMIN.login($("em").value.trim(), $("pw").value); sessionStorage.setItem("fw_t", T); start(); }
+  catch (x) { $("le").textContent = x.message; }
+};
+$("out").onclick = logout;
+$("tabs").onclick = e => { const b = e.target.closest("[data-t]"); if (b) { tab = b.dataset.t; show(); } };
+
+function start() { $("login").hidden = true; $("app").hidden = false; show(); timer = setInterval(poll, 15000); }
+if (T) start();
+
+async function show() {
+  document.querySelectorAll("#tabs [data-t]").forEach(b => b.classList.toggle("on", b.dataset.t === tab));
+  try { await { orders: vOrders, products: vProducts, stock: vStock, delivery: vDelivery }[tab](); }
+  catch (x) { if (/jwt|expired|token|401/i.test(x.message)) logout(); else $("view").innerHTML = `<div class="empty">خطأ: ${esc(x.message)}</div>`; }
+}
+function badge(os) { const n = os.filter(o => o.status === "new").length; $("newN").hidden = !n; $("newN").textContent = n; }
+
+async function poll() {
+  try {
+    const os = await ADMIN.orders(T); badge(os);
+    const fresh = seen && os.some(o => !seen.has(o.id));
+    seen = new Set(os.map(o => o.id));
+    if (fresh) { beep(); toast("🔔 طلب جديد وصل!"); document.title = "🔔 طلب جديد — Admin"; if (tab === "orders") show(); }
+  } catch {}
+}
+
+/* ----- Orders ----- */
+async function vOrders() {
+  const os = await ADMIN.orders(T); seen = new Set(os.map(o => o.id)); badge(os); document.title = "Admin — F.Watch";
+  $("view").innerHTML = "<h2>الطلبات</h2>" + (os.length ? os.map(o => `
+    <div class="oc ${o.status}">
+      <div class="oh"><b>#${o.num} <small style="color:var(--muted)">${new Date(o.created_at).toLocaleString("ar-DZ")}</small></b>
+        <select data-st="${esc(o.id)}">${Object.entries(ST).map(([k, v]) => `<option value="${k}" ${o.status === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+      <div class="og">
+        <div><b>${esc(o.name)}</b><br><a href="tel:${esc(o.phone)}">${esc(o.phone)}</a> · <a target="_blank" rel="noopener" href="https://wa.me/213${esc(String(o.phone).slice(1))}">واتساب</a><br>${esc(o.wilaya)} - ${esc(o.commune)}<br>${esc(o.address || "")}<br>توصيل: ${o.delivery === "office" ? "للمكتب" : "للمنزل"}</div>
+        <div>${(o.items || []).map(i => `${esc(i.name)} × ${i.qty}`).join("<br>")}<br><b>${money(o.total)}</b> <small>(منها توصيل ${money(o.fee)})</small></div>
+      </div></div>`).join("") : '<div class="empty">لا توجد طلبات بعد.</div>');
+}
+
+/* ----- Products ----- */
+const prow = p => `<div class="pr"><input data-f="name" value="${esc(p.name)}" placeholder="الاسم"><input data-f="price" type="number" min="0" value="${p.price ?? ""}" placeholder="السعر"><input data-f="img" value="${esc(p.img)}" placeholder="مسار الصورة images/x.jpg">
+  <label><input data-f="active" type="checkbox" ${p.active !== false ? "checked" : ""}> ظاهر</label><button data-save="${esc(p.id || "")}">${p.id ? "حفظ" : "إضافة"}</button>${p.id ? `<button class="del" data-del="${esc(p.id)}">حذف</button>` : "<span></span>"}</div>`;
+async function vProducts() {
+  const ps = await ADMIN.products(T);
+  $("view").innerHTML = "<h2>المنتجات</h2><p style='color:var(--muted);font-size:13px'>المنتج الجديد يبدأ بمخزون 0، حدده من تبويب Stock.</p>" + prow({}) + "<hr style='border-color:var(--line);margin:14px 0'>" + ps.map(prow).join("");
+}
+
+/* ----- Stock ----- */
+async function vStock() {
+  const ps = await ADMIN.products(T);
+  $("view").innerHTML = "<h2>المخزون</h2>" + ps.map(p => `<div class="pr" style="grid-template-columns:3fr 1fr auto"><b>${esc(p.name)} ${p.stock <= 0 ? "<span class='n'>نفد</span>" : ""}</b><input data-f="stock" type="number" min="0" value="${p.stock}"><button data-stock="${esc(p.id)}">حفظ</button></div>`).join("");
+}
+
+/* ----- Delivery ----- */
+async function vDelivery() {
+  let d = DEFAULT_DELIVERY;
+  if (REMOTE) { const r = await rest("settings?key=eq.delivery&select=value", { token: T }); d = r[0]?.value || d; } else d = LS.get("fw_delivery", d);
+  $("view").innerHTML = `<h2>التوصيل</h2><div class="dl"><label>سعر التوصيل للمنزل (DA)<input id="dh" type="number" min="0" value="${d.home}"></label><label>سعر التوصيل للمكتب (DA)<input id="do" type="number" min="0" value="${d.office}"></label><button data-dl>حفظ</button></div>`;
+}
+
+/* ----- الأحداث ----- */
+$("view").addEventListener("change", async e => {
+  const s = e.target.closest("[data-st]");
+  if (s) { try { await ADMIN.setStatus(T, s.dataset.st, s.value); toast("تم تحديث الحالة"); vOrders(); } catch (x) { toast(x.message); } }
+});
+$("view").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const row = b.closest(".pr"), f = k => row?.querySelector(`[data-f=${k}]`);
+  try {
+    if (b.hasAttribute("data-save")) {
+      const p = { name: f("name").value.trim(), price: parseInt(f("price").value), img: f("img").value.trim(), active: f("active").checked };
+      if (!p.name || isNaN(p.price)) return toast("اكتب الاسم والسعر");
+      if (b.dataset.save) p.id = b.dataset.save; else p.stock = 0;
+      await ADMIN.saveProduct(T, p); toast("تم الحفظ ✅"); vProducts();
+    } else if (b.hasAttribute("data-del")) {
+      if (confirm("حذف هذا المنتج؟")) { await ADMIN.delProduct(T, b.dataset.del); toast("تم الحذف"); vProducts(); }
+    } else if (b.hasAttribute("data-stock")) {
+      await ADMIN.saveProduct(T, { id: b.dataset.stock, stock: Math.max(0, parseInt(f("stock").value) || 0) }); toast("تم تحديث المخزون ✅"); vStock();
+    } else if (b.hasAttribute("data-dl")) {
+      await ADMIN.saveDelivery(T, { home: parseInt($("dh").value) || 0, office: parseInt($("do").value) || 0 }); toast("تم حفظ أسعار التوصيل ✅");
+    }
+  } catch (x) { toast(x.message); }
+});
+</script>
+</body>
+</html>
